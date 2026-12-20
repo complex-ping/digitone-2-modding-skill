@@ -1,4 +1,7 @@
-"""Set up (or check) a DN2 modding workspace from YOUR copy of Elektron's Digitone II OS 1.11.
+"""Set up (or check) a DN2 modding workspace from YOUR copy of Elektron's Digitone II OS 1.11 or 1.12.
+
+On 1.12 everything on the DSP side works (section 7 is byte-identical), and so do cfatlas.py and osport.py; the ColdFire
+builder's hook sites, the ColdFire emulator harness and examples/double_time use 1.11 addresses (references/os112.md).
 
     python3 dn2setup.py                 check + extract sections, parameter table, ColdFire disassembly, EMAC rows
     python3 dn2setup.py --boot          + boot the stock DSP in the SHARC emulator once (snap/boot_stock.snap.gz, ~2-5 min)
@@ -64,12 +67,16 @@ def main():
         d.mkdir(parents=True, exist_ok=True)
 
     if not say(P.STOCK.exists(), f'stock image {P.STOCK}',
-               "download Digitone II OS 1.11 from Elektron's site yourself, put the .syx here (or set DN2_STOCK)"):
+               "Elektron's site lists only the current OS (1.12): download it yourself, put the .syx here (or set DN2_STOCK)"):
         sys.exit(1)
     sha = hashlib.sha256(P.STOCK.read_bytes()).hexdigest()
-    if not say(sha == P.STOCK_SHA256, f'stock image is OS 1.11 (sha256 {sha[:16]}...)',
-               f'expected {P.STOCK_SHA256}: every address in these tools is 1.11\'s'):
+    os_ = P.OS_BY_SHA.get(sha)
+    if not say(bool(os_), f'stock image is OS {os_} (sha256 {sha[:16]}...)',
+               f'not a stock 1.11 / 1.12 image: expected {P.STOCK_SHA256} or {P.STOCK_SHA256_112}'):
         sys.exit(1)
+    if os_ != '1.11':
+        print(f'        note: OS {os_}: DSP tools, cfatlas and osport work; ColdFire addresses in cfmod / cfkit / the examples '
+              'are 1.11\'s (references/os112.md)')
     if not say((P.DNFW / 'src/dnfw').is_dir(), f'dnfw at {P.DNFW}',
                f'git clone https://github.com/angellinares/dn2_firmware_explore {P.DNFW}'):
         sys.exit(1)
@@ -84,7 +91,7 @@ def main():
     s7 = P.SNAP / 'sec7_stock.bin'
     if not s7.exists():
         shutil.copy(P.SEC7_STOCK, s7)
-    params = P.DATA / 'params_1.11.txt'
+    params = P.DATA / f'params_{os_}.txt'
     if not params.exists():
         r = subprocess.run([sys.executable, '-m', 'dnfw.cli.main', 'params', str(P.STOCK)], capture_output=True, text=True,
                            env=dict(os.environ, PYTHONPATH=str(P.DNFW / 'src')))
@@ -100,9 +107,10 @@ def main():
     dis = P.EXTRACTED / 'section_3.dis'
     if objdump and not (dis.exists() and dis.stat().st_size):
         with open(dis, 'w') as f:
-            subprocess.run([os.path.join(HERE, 'cfdis.sh'), '0x40000400', '0x402e0000'], stdout=f, check=True)
+            subprocess.run([os.path.join(HERE, 'cfdis.sh'), '0x40000400', hex(0x40000400 + P.SEC3_STOCK.stat().st_size)],
+                           stdout=f, check=True)
     say(dis.exists() and dis.stat().st_size > 0, f'ColdFire disassembly -> {dis}', 'needs m68k objdump (as above)')
-    rows = P.DATA / 'emac_rows_1.11.txt'
+    rows = P.DATA / f'emac_rows_{os_}.txt'
     if dis.exists() and dis.stat().st_size and not rows.exists():
         emac_rows(dis, rows)
     say(rows.exists(), f'EMAC rows -> {rows}')
@@ -124,7 +132,9 @@ def main():
     say(boot.exists(), f'DSP boot snapshot -> {boot}', 'python3 dn2setup.py --boot')
 
     tpl = P.DATA / 'frame_template.bin'
-    if a.template and not tpl.exists() and dk:
+    if a.template and os_ != '1.11':
+        print('        --template drives the ColdFire emulator harness (cfkit), which needs OS 1.11')
+    elif a.template and not tpl.exists() and dk:
         print('capturing OS frames in the ColdFire emulator (first run boots the OS: a few minutes)...', flush=True)
         code = ('import sys; sys.path.insert(0, %r); import cfkit, dn2paths as P; '
                 'k = cfkit.Kit(str(P.SEC3_STOCK), str(P.STOCK), None, str(P.BUILD / "stock_emu")); '

@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dn2paths as P
 import dn2frame as D
 
-PARAMS = str(P.DATA / 'params_1.11.txt')            # `dnfw params` of your stock image (dn2setup.py)
+PARAMS = str(next((p for p in (P.DATA / 'params_1.11.txt', P.DATA / 'params_1.12.txt') if p.exists()),
+                  P.DATA / 'params_1.11.txt'))   # `dnfw params` of your stock image (dn2setup.py); 1.12's records equal 1.11's
 TEMPLATE = str(P.DATA / 'frame_template.bin')       # real OS frames (ColdFire emulator capture, dn2setup.py --template)
 MACHINES = {'FMTONE': 0, 'WAVETONE': 1, 'FMDRUM': 2, 'SWARMER': 3}
 SOUND_GROUPS = (5, 11, 13, 14, 15)          # filter, amp, filter env, portamento, FX sends

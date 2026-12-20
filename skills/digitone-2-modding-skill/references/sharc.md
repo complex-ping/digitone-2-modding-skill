@@ -31,8 +31,10 @@ Addresses are short words. FreeRTOS and C library names are the upstream ones; t
 
 ## Adding code: where
 - **New blocks in the boot stream** (`dspblocks.py`): code at **L2 0x20090000** (sw 0xBC8000), data at 0x20098000, more up
-  to 0x200B0000 — all above where stock loads L2 code (0x2008823c) and HW-proven. **Not above 0x200B0000** (firmware.md).
-  Big tables: DDR blocks (DDR code at sw 0x800000.. = 0x80A00000.. runs, but every fetch is a DDR access: slow).
+  to 0x200BEE00 — all above where stock loads L2 code (0x2008823c) and HW-proven. **Not beyond** (firmware.md "Memory a mod
+  may use"). Big tables: DDR blocks (DDR code at sw 0x800000.. = 0x80A00000.. runs at ~3.4-5 cycles an instruction: keep
+  it for cold code). Not in L1 block 2 (data only). When L2 code space runs out, an op-list engine (one kernel interpreting
+  per-model op lists) is far smaller than one kernel per model.
 - **Caves = unreferenced stock functions only** (`deadscan.py`: no branch / loop target, no immediate or data word points
   into it). NOT: the L1 block tails (`0x39C000–0x39FFFF` etc. are the caches → silence), the 12 NOPs after the SHBTB_CFG
   write at sw `0x1C12E8` (boot crackle), `0x1c0a6e..0x1c0b2f` (interrupt trampoline), `0x1c113e` (live at boot). A cave
@@ -66,7 +68,13 @@ Addresses are short words. FreeRTOS and C library names are the upstream ones; t
 - Keep every register / flag the code after a hook reads; save what you touch (an absolute save area in L2 data).
 - Every audio-writing build: clamp the output, bounded work per block, only memory stock provably does not own.
   Never read memory you did not write (DDR power-on NaN).
-- Section 7 under 1 MiB.
+- **Never index across memory regions:** `DM(M4, I)` with I in L1 and M4 reaching DDR (or back) reads garbage on the unit;
+  the emulator wraps addresses mod 2^32 and plays clean. One pointer per table.
+- **A loop with indexed DDR reads must start on a 64-byte line.** Unaligned, the first DDR read of a tap loop's cold pass
+  read NaN on the unit only for some line offsets of the kernel (L2 and DDR code alike, emulator always clean; a NOP between
+  two reads moved the bad window: fetch / stall timing, not data). A placement-only bug: bench a kernel at every line
+  offset (copies at chosen offsets in one image), never trust one passing layout.
+- Section 7 under 1 MiB, unless the ColdFire's uploader limits are patched (setup.md "Build, check, ship").
 `hwrules.py SEC7 --baseline STOCK` (static: only new violations), `sim.strict_hw` (runtime `HWRuleError`), `sasm.lint`
 (branch spacing, prefetch, same-DAG, register whitelist, loop shape).
 
@@ -88,7 +96,7 @@ Addresses are short words. FreeRTOS and C library names are the upstream ones; t
   instructions per sample-stage instead of 14. A loop costs ≥ max(memory ops, flops).
 - Template: `examples/track_trim` (L2 block + CALL hook + fxdsl kernel + save / restore + emulator A/B test).
 
-## The audio path (1.11) [emulator; the parts marked HW also on units]
+## The audio path (1.11 and 1.12) [emulator; the parts marked HW also on units]
 - Audio task `0x1c9fe7` → `0x1c9d6b` (reads EMUCLK before / after: the DSP measures its own load, reply word 0) → cmd 3 →
   render `0x1c2712`: copy the 672-word frame to `0x25c48c` (at `0x1c302d`, just before the voice render; converters before
   it read the PREVIOUS block's copy) → **voice render `0x1c8ef1`** → FX-bus mixer `0x1c1738` → main mix `0x1c1f1e` →
@@ -128,3 +136,46 @@ Addresses are short words. FreeRTOS and C library names are the upstream ones; t
 - **Cost = memory, not instructions [HW]:** L2 / DDR accesses and DDR code fetches cost the unit several times their
   instruction count (+7 % instructions = +21 % load once; a per-voice DDR path ~10x its count). An idle path that touches
   DDR per voice is expensive: skip effects at mix 0 (but keep what later reads need), keep hot state in L1 / L2.
+
+## What code costs on the unit [HW: micro-benchmarks with EMUCLK]
+The emulator counts instructions; the unit pays for memory and stalls. Kernels ran 4-10x their emulator instruction count.
+- **Per instruction:** code from L1 ~1 cycle, L2 ~2 (even in a hot loop), DDR ~3.4-5, loops included. **Per access:** L1 /
+  L2 / cached DDR data ~1-4 cycles; **a missed DDR line (64 B) ~270**. A dependent float chain stalls 1-2 cycles a step;
+  `M4 = R` right before `DM(M4, I)` stalls 4.
+- **Stock enables the caches at startup** (I / DM / PM, 16 KB each; SHL1C_CFG |= 0x414141; non-cacheable 0x200FA000..
+  0x200FDFFF and L1's system alias 0x28240000..0x2839FFFF). All L2 / DDR code and data of yours is cached already: the
+  extra cycles are stalls and misses, not uncached fetches. The stock's own DDR traffic evicts yours within a block: a
+  ring reused every block still misses.
+- **I-cache: 16 KB, 2-way, 128 sets x 64 B.** A per-track path whose kernels are scattered missed on every track (3+ lines
+  per set). Lay a hot path out contiguously (<= 256 lines) and count lines per kernel, not instructions.
+- **Per-voice state scans are the killer:** each voice's state in its own DDR area means a word read from 16 voices = 16
+  misses (a scan of 16 x 16 such words cost ~94k cycles, a few thousand instructions in the emulator). Keep the words a scan
+  needs in one line, or in one table.
+- **Fresh code costs ~0.2 % of a block per KB of DDR code the cache has not seen:** run-once code (a note start) costs its
+  size: keep it in loops, not unrolled. Straight code run once per voice costs more than a loop over voices.
+- **Note blocks are the peaks:** the worst block, not the mean, decides. A busy pattern (16 tracks, LFOs, sends) already
+  runs stock at ~80 % mean. Muting a track can RAISE the load (its voices go to other tracks' long releases).
+- **Sleep idle voices carefully:** the stock AMP release decays exponentially and reaches exactly 0 only after ~9 s; test
+  |level| < ~1e-5, not == 0, or inaudible tails render at full cost. A silent OUTPUT is not enough: a closed filter can hide
+  a full-level engine (skipping the filter then clicks); sleep only once the AMP envelope is closed.
+- **Load governor pattern:** read EMUCLK at your voice loop's start, compare against a target (e.g. 96 % of the block) minus
+  what the rest took last block (reply word 0); near it, defer rebuilds, share renders, fade the quietest tails. A
+  per-block skip of a note is audible as gaps: every cut must stick.
+- **SIMD:** stock runs SIMD in 87 places (`BIT SET MODE1 0x200000` ... `BIT CLR`): PEy runs every compute, a DM data access
+  moves a pair (R at a, S at a + 1, internal memory). Stock never moves R <-> S inside a region. Stereo kernels with L / R in
+  the two lanes cut ~15-20 %; effects whose per-lane read positions differ do not fit.
+- **Emulator bit-identity is not enough:** a code-generation change that passed every emulator check put a -62 dB HF floor
+  on long decays on the unit. Record an A/B over USB audio (energy above 3 kHz, max 2nd difference) before releasing
+  codegen or layout changes.
+- Measure the worst block of the last N (a peak word your code keeps), not window averages.
+
+## The codec buffer slip [HW] (a HW-only fault that differs between boots: check it first)
+- **One block over budget slips the output for good:** the stock audio task flips its codec bank flag DM(0x268a38) once per
+  RUN (0x1c9e5a), never from the DMA. One lost run (a block past two periods) inverts it: the DSP then writes the TX half the
+  DMA is playing (TX ring 0x2c0478 + 256 b, DMA channel 8 at 0x31023000; RX ring 0x2c0678, channel 9). Heard as a block-rate
+  "redux" (a seam every 32 samples, images at k x 1.5 kHz +- f0) on every output until the next boot; after it every load figure
+  doubles. A boot can slip too.
+- Detect: block-folded |2nd difference| (max / median) on a USB audio channel: ~1 clean, thousands slipped. Fix: re-align the
+  flag from the DMA's current address every block (ADDR_CUR at +0x2C of the channel; other registers: DSCPTR_CUR +0x24,
+  DSCPTR_PRV +0x28, STAT +0x30, XCNT_CUR +0x34, YCNT_CUR +0x38; channel bases 0x31022000 / 0x31023000 + 0x80 n).
+- Reboot before every load measurement, and check for a slip right after boot.

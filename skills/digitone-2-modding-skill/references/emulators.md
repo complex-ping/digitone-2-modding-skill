@@ -53,14 +53,31 @@
 - The UI resets the tempo word `0x402A0DEC`: set it right before PLAY. Captures can land mid-redraw: capture until two in a
   row are equal, or render `*(0x402a0b8c)` (the last frame sent).
 - No DTCN2 timer (reads 0): time things in audio blocks. Every idle voice is sent as track 0.
-- Start-state flakes: a long test can lose input depending only on boot timing (a BSS 4 bytes longer flips which test
-  fails). Before bisecting C, rerun from a few start offsets (0 / 1k / 100k / 1M extra instructions): a real bug fails at
-  every offset.
+- **Start-state flakes, root cause:** digikit's panel input (`panelin.feed`) raised the panel's RX interrupt the moment a test
+  pressed a key, whatever the CPU's interrupt mask: some key messages landed at IPL > 0, one inside the RTOS context switch,
+  and a task never ran again ("UI frozen", "worker starved"). Which press hits a masked window depends on boot timing, hence
+  flips from a BSS 4 bytes longer. Fix in the harness: run the machine to the next timer deadline until IPL is 0, then
+  deliver (10 historic flaky tests x 6 start offsets: 53 / 60 -> 60 / 60). Take the main-screen snapshot at a canonical point
+  (the end of an idle stretch), not "main screen + N instructions".
+- **Triage, 5 minutes then stop:** rerun a failing test from a few start offsets (0 / 1k / 100k / 1M extra instructions): a
+  real bug fails at every offset. One that fails everywhere but passes on a +4-byte-BSS build of the same source is a test
+  timing gap: effect-check the test's keys (press until the state changes), never pad the image.
 - A mid-run snapshot must save digikit's checkpoint components AND timers (else a frozen screen).
+
+- **Co-simulated DSP work at a test's start:** a reused DSP boot snapshot keeps old L2 / DDR, so one-time DSP init runs inside
+  every ColdFire test; ~12 KB in one block (or ~1.5 KB a block for 16 blocks) made UI tests fail at every offset. Initialise
+  lazily, guard one-time work with a magic word (not 0 / 1: a stale snapshot holds those).
+- **DSP changes break ColdFire tests:** section 7's size (the OS copies the stream) and DSP replies reach the ColdFire. A test
+  cache keyed on section 3 alone hides that: key it on both, or run uncached before a release.
+- Calling a stock setter that notifies or saves (MASTER TUNE's, say) from a test wedged the UI loop at some offsets: drive
+  the gesture, or write the slot the way the setter does.
 
 ## Tests that do not flake
 - Key events land late: poll for the state (`for _ in range(N): h.frames(8); if cond: break`), never a fixed wait; a layout shift changes the timing.
 - Read text buffers from emulator RAM with 24+ bytes: 16 cuts long headers.
+- **Effect-check every key:** press until the state it should change has changed (with a limit), and re-read the page
+  list after a machine / type change. A stock control in the same test proves the gesture happened.
+- A test that must catch a bug is first seen failing on the faulty build.
 
 ## Measuring on the unit (when HW and emulator disagree)
 - The Screenshot RPC (`dn2rpc.c shot`, macOS CoreMIDI) returns the unit's live frame buffer: a mod can publish a debug page

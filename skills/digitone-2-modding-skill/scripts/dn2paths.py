@@ -1,16 +1,17 @@
 """Where everything lives. Every script imports this instead of hard-coding paths.
 
     DN2_WORKSPACE   your workspace (default ~/dn2-workspace), laid out by `dn2setup.py`:
-        Digitone_II_OS1.11.syx      your own copy of Elektron's OS 1.11 (never shipped with these tools)
+        Digitone_II_OS1.11.syx      your own copy of Elektron's OS 1.11 (never shipped with these tools), or
+        Digitone_II_OS1.12.syx      OS 1.12: SHARC tools, cfatlas, osport; the ColdFire builder / emulator are 1.11's
         repos/dnfw                  github.com/angellinares/dn2_firmware_explore  (container, sign, cbuild)
         repos/digikit               github.com/m-dwyer/digikit                    (ColdFire emulator)
         extracted/section_3.bin     MAIN OS (ColdFire), unpacked, base 0x40000400
         extracted/section_7.bin     the SHARC boot stream, unpacked
         extracted/section_3.dis     cached ColdFire disassembly (cfdis.sh)
         snap/                       DSP boot snapshots (dn2boot.py): boot_<tag>.snap.gz + sec7_<tag>.bin
-        data/                       tables made from YOUR image (params_1.11.txt, frame_template.bin)
+        data/                       tables made from YOUR image (params_<os>.txt, emac_rows_<os>.txt, frame_template.bin)
         build/                      your images and their emulator snapshots
-    DN2_STOCK       override the stock image path
+    DN2_STOCK       override the stock image path (one stock OS per workspace: use a second workspace for the other OS)
     DN2_M68K_BIN    directory holding m68k-linux-gnu-gcc / -objdump (else they must be on PATH)
 """
 import os
@@ -19,7 +20,8 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 WS = pathlib.Path(os.environ.get('DN2_WORKSPACE', '~/dn2-workspace')).expanduser()
-STOCK = pathlib.Path(os.environ.get('DN2_STOCK', WS / 'Digitone_II_OS1.11.syx')).expanduser()
+STOCK = pathlib.Path(os.environ.get('DN2_STOCK') or next(
+    (p for p in (WS / 'Digitone_II_OS1.11.syx', WS / 'Digitone_II_OS1.12.syx') if p.exists()), WS / 'Digitone_II_OS1.11.syx')).expanduser()
 DNFW = WS / 'repos/dnfw'
 DIGIKIT = WS / 'repos/digikit'
 EXTRACTED = WS / 'extracted'
@@ -29,8 +31,18 @@ SNAP = WS / 'snap'
 DATA = WS / 'data'
 BUILD = WS / 'build'
 
-# sha256 of Elektron's published Digitone II OS 1.11 .syx: every address in these notes and tools is this image's.
+# sha256 of Elektron's published Digitone II OS .syx files. ColdFire addresses in these notes and tools are 1.11's unless
+# marked; references/os112.md translates them to 1.12. Section 7 (the DSP) is byte-identical on both.
 STOCK_SHA256 = '2af43e65e3d8390b41c9f66222620f8cce027d73ed87db00c80b440f628472e0'
+STOCK_SHA256_112 = '7e5b8a733d4ab1fdf7e5d22757f7d8eddaa3cbf71d0858874a791844c02ceb35'
+OS_BY_SHA = {STOCK_SHA256: '1.11', STOCK_SHA256_112: '1.12'}
+
+
+def stock_os(path=None):
+    """'1.11', '1.12' or None (not a stock image) for a .syx, by its sha256."""
+    import hashlib
+    p = pathlib.Path(path or STOCK)
+    return OS_BY_SHA.get(hashlib.sha256(p.read_bytes()).hexdigest()) if p.exists() else None
 
 
 def use_dnfw():

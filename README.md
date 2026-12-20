@@ -1,17 +1,18 @@
 # digitone-2-modding-skill
 
 An agent skill (Claude Code, Codex, Cursor, … via [skills.sh](https://skills.sh)) for **developing your own firmware mods
-for the Elektron Digitone II** (OS 1.11):
+for the Elektron Digitone II** (OS 1.11 and 1.12):
 
 - patch the ColdFire MAIN OS in C (UI, sequencer, parameters, p-locks, LFOs, screen, keys);
 - add SHARC DSP audio code (effects, per-track processing, new machines);
 - verify both in two emulators: the real OS on [digikit](https://github.com/m-dwyer/digikit), and a whole-DSP SHARC
   emulator included here;
 - read stock code through a firmware atlas: functions, callers, C++ classes and vtables recovered from your own image;
-- rebuild, re-sign and flash the `.syx` over USB.
+- port addresses between OS releases (1.11 → 1.12) from your own images;
+- rebuild, re-sign and flash the `.syx` over USB, packed tighter than the stock packer.
 
 It packs the reverse-engineering notes (stock addresses, hook sites, the ColdFire → DSP frame, free memory), the hardware
-rules that the emulators cannot see (each one once silenced a real unit), and the tools: a ColdFire mod builder, a
+rules that the emulators cannot see (each one once silenced a real unit), what code really costs on the unit, and the tools: a ColdFire mod builder, a
 SHARC boot-stream block adder, a DSP kernel DSL with a bit-exact model, static hardware-rule checks, a USB flasher, and
 two worked examples that pass their emulator tests.
 
@@ -25,7 +26,10 @@ Then ask your agent to set up the workspace (`scripts/dn2setup.py`). It checks e
 missing.
 
 ## You need
-- **your own copy** of Elektron's Digitone II OS 1.11 `.syx` (not included; sha256 `2af43e65…72e0`);
+- **your own copy** of Elektron's Digitone II OS `.syx` (not included): 1.12 (sha256 `7e5b8a73…eb35`, the only one Elektron
+  still offers: keep your zip) or 1.11 (`2af43e65…72e0`). The DSP side is identical on both. The ColdFire mod builder,
+  its emulator harness and the `double_time` example use 1.11 addresses; [`os112.md`](skills/digitone-2-modding-skill/references/os112.md)
+  lists every ColdFire address of the notes on 1.12 and which tool runs on which OS;
 - Python 3.11+, [dnfw](https://github.com/angellinares/dn2_firmware_explore) (container, signing, C builds), an m68k
   GCC (`gcc-m68k-linux-gnu`), [digikit](https://github.com/m-dwyer/digikit) for the ColdFire emulator; recommended
   PyPy, `cffi`, `mido` + `python-rtmidi`.
@@ -42,6 +46,8 @@ python3 scripts/cfatlas.py class '^PatternGridView$'
 python3 scripts/cfatlas.py fn 0x40063F56
 ```
 
+Works on 1.11 and 1.12. `scripts/osport.py` maps 1.11 addresses to 1.12 from your two images.
+
 `scripts/sharcatlas.py` does the same for the DSP, without RTTI: functions, callers, and a compact way to read and record them. `references/sharc.md` maps the code: machines, filters, FX, RTOS, drivers. `scripts/sharc_checks.py` runs stock routines in the emulator and compares the results.
 
 ## Examples
@@ -52,9 +58,11 @@ python3 scripts/cfatlas.py fn 0x40063F56
   0.5000, track 2 unchanged).
 
 ## Made with this skill
-[**Overtone**](https://github.com/complex-ping/overtone): custom firmware for the Digitone II (OS 1.12) with per-track
-insert effects, the THRU, SOPHIE, LOOP and MACHINEDRUM machines, envelope followers, two arpeggiators, parameter slides
-and GROOVE. Ready to install: its patcher makes the build from Elektron's own OS file.
+[**Overtone**](https://github.com/complex-ping/overtone): custom firmware for the Digitone II (OS 1.12) with five new
+machines (PRISM, SOPHIE, MACHINEDRUM, LOOP, THRU), an insert effect on every track (flanger, phaser, chorus, reverb, a
+pitch-shifting delay or a grain shifter), envelope followers, a second arpeggiator, Euclidean sequencing you can lock and
+modulate, GROOVE, instant pattern switching and parameter slides. Ready to install: you build it in your browser from
+Elektron's own OS file.
 
 ## Disclaimer
 Unofficial and not affiliated with or endorsed by Elektron. Elektron and Digitone are trademarks of Elektron Music
