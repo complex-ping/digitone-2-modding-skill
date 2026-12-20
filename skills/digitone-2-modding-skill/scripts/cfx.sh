@@ -5,7 +5,8 @@
 #   cfx.sh fn ADDR            the instructions from ADDR to its first rts
 WS=${DN2_WORKSPACE:-$HOME/dn2-workspace}
 D=$WS/extracted/section_3.dis
-[ -s "$D" ] || "$(dirname "$0")/cfdis.sh" 0x40000400 0x402e0000 > "$D"
+S=$WS/extracted/section_3.bin
+[ -s "$D" ] || "$(dirname "$0")/cfdis.sh" 0x40000400 $((0x40000400 + $(wc -c < "$S"))) "$S" > "$D"
 a=$(printf '%08x' $(( $2 )))
 case "$1" in
   refs) grep -n "0x$a\b\|${a:0:4} ${a:4:4}" "$D" | grep -v ":$a:" ;;

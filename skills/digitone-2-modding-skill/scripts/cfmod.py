@@ -1,7 +1,7 @@
 """cfmod: build a ColdFire (MAIN OS, section 3) mod from C + asm sources into a signed .syx.
 
 The pattern (proven on hardware many times):
-  * your C / asm is compiled and linked at a fixed RAM address (default 0x46800000, free on 1.11) by dnfw.patch.cbuild
+  * your C / asm is compiled and linked at a fixed RAM address (default 0x46800000, free on 1.11 and 1.12) by dnfw.patch.cbuild
     (m68k GCC, -mcpu=5475 = ColdFire V4e, -Os, no libc);
   * dnfw's startup loader (a 138-byte cave) copies the appended `DNFW` area there at boot and calls your init function;
   * every hook site is checked against the stock bytes before it is overwritten -- a wrong address fails the build, it
@@ -40,8 +40,8 @@ from dnfw.firmware.load import load  # noqa: E402
 from dnfw.patch import area, cbuild, loader  # noqa: E402
 
 BASE = 0x40000400                 # section 3 load address
-CODE_VA = 0x46800000              # free RAM on 1.11 (0x46700000..0x46900000 HW-confirmed unused; dnfw's own mods use
-                                  # 0x467c8000..0x467fffff -- keep clear of them if you combine)
+CODE_VA = 0x46800000              # free RAM, used by mods on 1.11 and 1.12 units (1.11: 0x46700000..0x46900000
+                                  # HW-confirmed unused; dnfw's own mods use 0x467c8000..0x467fffff -- keep clear of them)
 
 
 def section(path, sid):
@@ -82,6 +82,11 @@ class Mod:
 
     # -- build ------------------------------------------------------------------------------------------------------
     def compose(self, base_3=None):
+        os_ = P.stock_os(self.stock)
+        if os_ != '1.11' and not os.environ.get('DN2_CFMOD_ANY_OS'):
+            raise SystemExit(f'cfmod: {self.stock} is OS {os_ or "unknown"}; dnfw\'s startup loader cave (0x4028da6e) and '
+                             'every address in these examples are 1.11\'s. Translate your hook sites (osport.py, '
+                             'references/os112.md) and use a loader made for your OS, then set DN2_CFMOD_ANY_OS=1.')
         base_3 = base_3 if base_3 is not None else section(self.stock, 3)
         inc = self.include + [P.DNFW / 'csrc/include'] + sorted({s.parent for s in self.sources})
         code = cbuild.build(self.sources, base=self.code_va, include=inc, entries=self.entries, defines=self.defines)

@@ -92,7 +92,7 @@ def build():
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('-o', default=str(P.BUILD / 'DN2_1.11_TRACK_TRIM.syx'))
+    ap.add_argument('-o', default=str(P.BUILD / f'DN2_{P.stock_os() or "x"}_TRACK_TRIM.syx'))   # section 7 is the same on 1.11 / 1.12
     out = ap.parse_args().o
     s7 = build()
     d = out[:-4]

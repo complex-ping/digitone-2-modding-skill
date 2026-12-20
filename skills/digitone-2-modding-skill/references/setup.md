@@ -3,7 +3,7 @@
 ## What you need
 | piece | where | for |
 |---|---|---|
-| **Your own OS 1.11 `.syx`** | Elektron's Digitone II downloads (keep an untouched copy: it is your recovery image) | everything; sha256 `2af43e65…72e0` (dn2paths.STOCK_SHA256). Every address in this skill is 1.11's |
+| **Your own OS `.syx`** (1.11 or 1.12) | Elektron's Digitone II downloads, which list only the current OS (1.12): keep an untouched copy, it is your recovery image | everything; 1.11 sha256 `2af43e65…72e0`, 1.12 `7e5b8a73…eb35` (`dn2paths.OS_BY_SHA`). ColdFire addresses here are 1.11's; `os112.md` has them on 1.12 and says which tools run on which OS |
 | **dnfw** | `git clone https://github.com/angellinares/dn2_firmware_explore $DN2_WORKSPACE/repos/dnfw` (AGPL, no firmware inside) | unpack / repack / sign containers, `cbuild` (C → ColdFire), the startup loader, boot-stream walker, `dnfw params`, `dnfw inspect` |
 | **m68k GCC + binutils** | Linux / WSL: `apt install gcc-m68k-linux-gnu binutils-m68k-linux-gnu`. macOS: build GCC 13 + binutils 2.42 for `m68k-linux-gnu` from source (`--with-system-zlib`, `MAKEINFO=true`), install into `$DN2_WORKSPACE/m68k/bin` | ColdFire C mods (`-mcpu=5475`); objdump `-m m68k:cfv4e` is the only correct ColdFire V4e disassembler (`cfdis.sh`, `cfx.sh`) |
 | **digikit** | `git clone https://github.com/m-dwyer/digikit $DN2_WORKSPACE/repos/digikit`, its README for the DN2 1.11 setup (venv, sections, boot snapshots), then `git apply scripts/digikit-local.patch` (ColdFire BITREV / BYTEREV, which Unicorn lacks) | the ColdFire emulator (real OS, panel, screen, sequencer) |
@@ -23,24 +23,43 @@ Elektron's code.
   section 7, rebuilt with `cfmod.build_image` (examples/track_trim/build.py). Both: `Mod.write(out, sec7=...)`.
 - Always: `python -m dnfw.cli.main inspect OUT.syx` must print 21 `[ok]` incl. "HMAC-SHA256 reproduced".
 - **Image size: the running OS receives an upgrade into a 2 MiB buffer** (2,097,152 B = 8-byte preamble + container,
-  padded to 101-byte packets). Over it the upload stalls and the unit keeps its old OS. Stock 1.11 uses ~1.87 MB:
-  your mods share ~220 KB. `cfmod.flash_check` measures it (aPLib is nonlinear: measure, never estimate). Big DSP tables:
-  store them compressible (delta-coded, byte-planar), zero what nothing reads.
-- **Packer headroom [measured, not HW-proven]:** dnfw's packer parses greedily (1-step lazy). `scripts/optpack.c`
-  (`cc -O2 -o optpack optpack.c`; `optpack RAW OUT [CHAIN]`) does a cost-optimal parse in the same format, window and
-  2,048-byte match cap. On a ~3.3 MB modded MAIN OS it came out 4.6-5.3 % smaller than dnfw at chain 192 (chain 256 / 4096),
-  and on a modded section 7 2.6 % smaller: tens of KB under the 2 MiB buffer. Check every stream with
-  `dnfw.codec.aplib.depack` and `dnfw inspect` (window) before building with it.
+  padded to 101-byte packets). Over it the upload stalls and the unit keeps its old OS (the receiver does not check the
+  size first). Stock uses ~1.87 MB: your mods share ~220 KB. `cfmod.flash_check` measures it (aPLib is nonlinear: code
+  bytes map to packed bytes unpredictably, -72 B of code once moved it 0 packets: measure, never estimate). Keep a reserve
+  of your own below the hard limit (a few KB) and treat crossing it as a decision, not a build error. Big DSP tables: store
+  them compressible (delta-coded, byte-planar), share duplicates, use narrower samples where the error allows, zero what no
+  index reaches.
+- **Packer headroom [one-state parse HW-proven: released images use it; 8 states: emulator-checked]:** dnfw's packer parses greedily (1-step lazy;
+  a deeper match chain than its default 32, e.g. 192, alone saved ~13 KB). `scripts/optpack.c` (`cc -O2 -o optpack
+  optpack.c`; `optpack RAW OUT [CHAIN] [PARSE]`) does a cost-optimal parse in the same format, window and 2,048-byte match
+  cap, keeping the 8 cheapest states (distinct last offsets) per position: a rep match is cheap only from a path whose
+  last offset fits. On a ~3.3 MB modded MAIN OS the one-state parse was 4.6-5.3 % smaller than dnfw; 8 states saved another
+  ~16 KB there and ~8 KB on a modded section 7 (~24 KB of image). Stock 1.12 at chain 192: section 3 1,069,604 -> 1,053,411 B,
+  section 7 586,229 -> 582,658 B (one state -> 8). A MAIN OS packs in under a minute. Check every stream with
+  `dnfw.codec.aplib.depack` and `dnfw inspect` before building with it.
+- **Shipping an optimal parse:** dnfw's packer cannot reproduce optpack's stream, so a patcher that rebuilds the image from
+  the user's own OS would get another sha256. `PARSE` writes the chosen path as varints (literal run n: 2n; match of L at
+  offset o: 2L + 1, then o): it holds no input bytes, and replaying it over the user's own section writes the identical
+  stream in seconds.
+- **Packing moves the ColdFire emulator's boot phase:** digikit's flash HLE serves the container and the OS depacks section 7
+  from it, so another stream (same unpacked bytes) reaches the main screen at another phase. Fixed-wait UI tests fail after
+  a packer change: poll for state (emulators.md "Tests that do not flake").
 - **Section 4's in-place loader** (1.12; found and run under Unicorn by naturarum/dn2-cfw, `notes/T1.2`): when the power-on
   panel key read times out, the bootstrap runs section 4 (a factory board test, not an updater). It stages section 3
   with its 8-byte header at 0x40200000 and depacks in place to 0x40000400, so the stream has to stay ahead of the writer:
   margin = 2,096,128 + stored - unpacked. Stock 1.12 keeps +31,181 B. A mod that grows the unpacked MAIN OS by more than
   that, net of stream growth, hangs on this path (a better packer makes it worse). Nothing is written to flash there, and
   a power cycle with the panel answering boots normally. Measure it with `scripts/inplace_margin.c STORED 8 2096136`, on
-  `dnfw extract --stored --section 3`. The normal path stages at 0x40400000 and has megabytes to spare.
+  `dnfw extract --stored --section 3`. The normal path stages at 0x40400000 and has megabytes to spare. A MAIN OS that
+  unpacks ~100 KB larger than stock is negative there whatever the parse (stored would have to be >= unpacked - 2,096,128):
+  say so in release notes rather than chase it.
 - **Never change a section's unpacked length by in-place edits**: ColdFire code goes to the appended area (dnfw loader),
-  DSP code into new boot-stream blocks (`dspblocks`); section 7 must stay under 1 MiB (the ColdFire's DSP loader refuses
-  more: no DSP boot).
+  DSP code into new boot-stream blocks (`dspblocks`).
+- **Section 7 under 1 MiB on a stock ColdFire:** the ColdFire's DSP uploader allocates two buffers and checks two sizes
+  (compressed / unpacked) against 1 MiB; past it the DSP never boots. Patching those four 1 MiB constants (two allocations,
+  two compares: 1.11 0x400cf54c, 0x400cf576, 0x400cf5ac, 0x400cf5e4; 1.12 0x400cf6b0, 0x400cf6da, 0x400cf710, 0x400cf748) raised the limit to 1.5 and later 1.75 MB on units [HW]. In the ColdFire emulator a
+  ~1.44 MB section 7 already broke UI tests (the emulator's copy of the stream overruns): run every ColdFire test after
+  section 7 grows. Grow data at run time (zero rings after boot) rather than padding blocks.
 
 ## Flashing
 - **Elektron Transfer**: drag the `.syx` onto the running unit over USB; the unit asks UPGRADE OS NOW? → YES.
@@ -65,18 +84,4 @@ is ignored.
 - dnfw's **mod platform** (`dnfw mods`): one loader + one appended area for many mods, with RAM declarations; its CODE
   chunks sit at 0x467c8000..0x467fffff -- if you combine with them, keep your code / RAM elsewhere (cfmod defaults to
   0x46800000).
-- elektronmods.com (community mods, mostly DN1 / DT1); Elekloader (irpina: cross-device loader with conflict detection).
-- Survey of GitHub, 2026-11-16 (read with `gh api repos/OWNER/REPO/contents/PATH`):
-  - **mischa85/elektron-firmware-tool** (C, MIT): inspect, byte-exact `-r` repack and a `-c` replace for ELE3 / ELE2 / ELEK /
-    AD / pre-ELE containers, plus the optimal-parse packer behind `scripts/optpack.c`.
-  - **naturarum/dn2-cfw** (Digiwerk, 1.12): the most detailed public DN2 notes: both main-OS loaders, the upgrade validator
-    (no build floor), free memory, Overbridge, SHARC code size, a 12-check pre-flash gate (`tools/brickcheck`), `sharcvm`.
-  - **ElekLabs/digikit** (formerly m-dwyer/digikit): now a runtime that loads machines and effects as modules from the +Drive,
-    so they need no reflash. `docs/FINDINGS.md`, `SHARC-ADDRESS-MAP.md`, `MIDI-SYSEX-RPC.md`.
-  - **armio/dn2-dt2-firmware-research**: Digitakt II sampler machines on the DN2, a sample filesystem in unused flash,
-    42-channel USB audio.
-  - **xerydian/elektron-emu**: VST3s that run the real OS. Its Unicorn 2.1.4 m68k patches fix EMAC MAC-with-load decoding
-    and saturation, enable ISA_C on cfv4e, and keep the TLB fast path when only a few pages carry memory hooks.
-  - **elekloader/telos** (mods kept on the unit, DN2 planned); DN2 1.12 patchers **terrain-dn2**, **nzimas/digirust**;
-    **Donmanouche/OpenBridge-Digitone-2** (Linux Overbridge); **ethernet8023/rytm-fw-re** (Analog Rytm MKII, the same ColdFire
-    family).
+- Everything else (peer firmwares, tools, OS status, facts to verify, Elektron's policy): `references/community.md`.

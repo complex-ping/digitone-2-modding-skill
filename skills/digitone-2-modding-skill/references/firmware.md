@@ -1,4 +1,4 @@
-# The Digitone II and its OS 1.11 image
+# The Digitone II and its OS images (1.11, 1.12)
 
 ## Hardware [verified]
 | part | role | firmware | read / run it with |
@@ -18,13 +18,22 @@ recomputes all of it (`dnfw build`, or its API as cfmod does). `dnfw extract` re
 ## Memory a mod may use [HW-proven]
 - **ColdFire RAM 0x46700000..0x46900000** unused by stock (cfmod links code at 0x46800000; dnfw's own mods use
   0x467c8000..0x467fffff). Further spare RAM is plausible above, but prove it before relying on it (fill, reboot, read).
-- **SHARC L2 0x20088400..0x200B0000** (stock loads L2 code only up to 0x2008823c). **NOT above 0x200B0000**: stock data
-  words point to 0x200C0008 / 0x200C1F84, the startup marks 0x200FA000..0x200FDFFF non-cacheable (DMA buffers), L2 shares
-  its space with the boot ROM — a block there stopped a unit from starting (recovery over DIN).
+- **SHARC L2 0x20088400..0x200BEE00, boot-loaded** (stock loads L2 code only up to 0x2008823c). Code and data blocks up
+  to 0x200BEE00 have booted and played on units for many releases. **Not beyond:** stock data words point to 0x200C0008 /
+  0x200C1F84, the startup marks 0x200FA000..0x200FDFFF non-cacheable (DMA buffers), L2 shares its space with the boot ROM —
+  a block 0x200B0000..0x200FE938 stopped a unit from starting (recovery over DIN), and a block reaching ~0x200BFE00 left
+  a unit that did not come back on USB. `bootblocks.py` fails a block past 0x200BEE00.
+- **L2 0x200C2000..0x200F8000 is free at run time but not boot-loadable:** stage the bytes in DDR, copy ~1 KB a block after
+  boot, then read past the cache so the lines are written back (code waits ~0.2 s for it).
+- **SHARC L1 [HW]:** the DM cache takes 0x2E8000..0x2EFFFF (32 KB), the PM cache 0x31C000..0x31FFFF: load nothing there.
+  Free L1 data: 0x2DD600..0x2E7000 (block 1 below the DM cache). **L1 block 2 (0x300000..0x31BFFF) is data only**: code
+  there stops the DSP.
+- **A warm restart keeps DDR and clears L1:** a flag that describes L1 contents must live in L1, not DDR.
 - **SHARC DDR (512 MB)**: stock references up to 0x8052FBE0; 0x80800000.. (12 MB+) read back untouched by stock on HW.
   **Power-on DDR holds garbage (0xFFFFFFFF = NaN common)**: never read DDR you did not write first. A NaN passes
   FMIN / FMAX / CLIP on the SHARC; one reaching a feedback state (send FX) silences the whole unit until a restart. The
-  emulator zero-fills DDR, so it never shows this: fill new DDR with 0xFFFFFFFF in a test.
+  emulator zero-fills DDR, so it never shows this: fill new DDR with 0xFFFFFFFF in a test. Clear what you use after boot,
+  spread over blocks (~4 KB a block; one 12 KB clear in one block starved the ColdFire in co-simulation).
 - Proven-owned space for DSP state inside stock's own buffers: the delay's L/R rings are masked to 2^18 samples — their
   upper halves are free if you cap the delay time.
 
@@ -48,7 +57,9 @@ recomputes all of it (`dnfw build`, or its API as cfmod does). `dnfw extract` re
   half first).
 - **Late frames:** the DSP renders on the codec clock and does not wait for the ColdFire. A frame that lands after its
   render started is dropped (the block renders the previous frame again) — with it its note-on masks: "the trig lights,
-  no sound". That happens when the ColdFire's audio ISR overruns its period (coldfire.md "Audio ISR budget").
+  no sound". That happens when the ColdFire's audio ISR overruns its period (coldfire.md "Audio ISR budget"). A DSP hook
+  on the link's receive callback can merge a late frame's note masks into the next block: up to ~1 block of lateness is then
+  harmless (sharc.md "The audio path").
 
 ## Voices are not tracks
 The DSP renders 16 VOICES; the ColdFire allocates them per note and copies the track's sound into the voice record.
@@ -65,6 +76,7 @@ On 1.12: 12,350 functions, 1,624 types (752 classes, 872 lambdas), 741 with vtab
 Static scans lie in known ways: byte searches miss PC-relative calls, `moveq` + `movel` hides stores from an immediate scan, objdump prints `movel #` pointers in decimal, and a linear sweep decodes tables as junk. digikit's `tools/` adds `rttiscan.py`, `refscan.py`, `ghidraq.py` and `ghidradump.py` for heavier questions.
 
 ## Later OS versions [verified on 1.12]
-Scripts and addresses here target 1.11. From 1.11 to 1.12, sections 2 / 4 / 7 / 8 are byte-identical (the DSP did not change) and section 3 is relinked (+4 KB, BSS +0x1000, DMA alias +0x8000).
-[Overtone](https://github.com/complex-ping/overtone) ships on 1.12 by building on 1.11 and translating every patched address: anchors of 10 matching instructions (literals masked) between the two disassemblies give a code map, voted operands a data map. Data tables need the data map, not the code map, and GCC encodes some constants shorter in the relink, so relink by symbol rather than patching bytes.
-
+From 1.11 to 1.12, sections 2 / 4 / 7 / 8 are byte-identical (the DSP did not change) and section 3 is relinked (+4 KB,
+BSS +0x1000, DMA alias +0x8000). `os112.md`: what works on which OS, `osport.py` (an address map between two releases from
+your own images), every ColdFire address of these notes on 1.12. [Overtone](https://github.com/complex-ping/overtone) ships
+on 1.12 that way.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Firmware atlas: stock MAIN OS 1.11 as a queryable database. The ColdFire OS kept its C++ RTTI, so most classes, vtables and many
+"""Firmware atlas: stock MAIN OS (1.11 or 1.12) as a queryable database. The ColdFire OS kept its C++ RTTI, so most classes, vtables and many
 method names can be recovered from your own image.
 
     python3 cfatlas.py build              # $DN2_WORKSPACE/atlas/atlas.sqlite from extracted/section_3.{bin,dis}, in seconds
@@ -15,6 +15,7 @@ The database is made from your image: keep it private. Function slots are named 
 import bisect, os, pathlib, re, shutil, sqlite3, struct, subprocess, sys
 
 BASE, TEXT_END, FAST, CODE_END = 0x40000400, 0x401DC000, 0x402EF000, 0x40400000    # OS 1.11: code, data tables, fast code
+LAYOUT = {3192192: (0x401DC000, 0x402EF000), 3196288: (0x401DD000, 0x402F0000)}    # section 3 size (1.11, 1.12) -> TEXT_END, FAST
 LINE = re.compile(r'^([0-9a-f]{8}):\t(?:[0-9a-f]{4} ?)+\s*\t?(.*)$')
 CALL = re.compile(r'^(jsr|bsr[wlb]?) 0x([0-9a-f]{8})$')
 ABS = re.compile(r'0x(4[0-7][0-9a-f]{6}|8000[0-9a-f]{4})\b')
@@ -128,6 +129,10 @@ def build():
         sys.exit(f'{dis} missing: run cfx.sh once (e.g. cfx.sh fn 0x40000400: it makes the disassembly)')
     out.mkdir(exist_ok=True)
     mem = bin_.read_bytes()
+    global TEXT_END, FAST
+    if len(mem) not in LAYOUT:
+        print(f'section 3 of {len(mem):,} B is neither stock 1.11 nor 1.12: using the 1.11 layout', file=sys.stderr)
+    TEXT_END, FAST = LAYOUT.get(len(mem), (TEXT_END, FAST))
     insns = []
     for l in open(dis, errors='replace'):
         m = LINE.match(l)

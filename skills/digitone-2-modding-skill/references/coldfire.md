@@ -97,6 +97,21 @@ recount / clear routines skip or handle them (dnfw's arp p-locks found every sit
   nothing uses, never call per-voice / per-track helpers in loops, defer per-note work off note blocks, count DDR accesses
   not instructions. The DSP reports its own cycles per block (reply word 0) — show it on screen to measure.
 - C in the ISR: keep it short and non-blocking; no allocation.
+- **Patterns that kept the ISR cheap [HW]** (each exact: the same values reach the DSP): compute a track's values once per
+  refresh and copy them to its voices (not per voice and knob); take per-voice snapshots only when a feature needs them
+  (not every note); move per-note copies and scans off note blocks to later blocks (one due track a block); skip followers
+  / buses / cells nothing reads; recompute only dirty tracks. Count DDR accesses per ISR in the emulator (`ring()` / a
+  per-function profile), plain ISR vs note ISR. What is left at 4-5 notes a step is mostly stock: then let the DSP merge
+  late frames (firmware.md "The ColdFire → DSP link").
+- **Budget the UI loop too [HW]:** code that runs while playing (UI loop, timers) gets what the ISR leaves. Measure
+  instructions per call in the emulator before the first flash (a few hundred thousand a call is the ceiling that held;
+  a 470k-instruction look every 0.4 s passed every test and lagged knobs and trigs on the unit) and keep the heap with
+  tens of MB free. Design for the budget: never "serialise the whole state every N", diff raw words in small sweeps
+  instead. The emulator's UI gets far more time than the unit's: lag shows there only as instruction counts.
+- **A stock flag is unverified until sampled:** read it many times in every state (on / off, playing / stopped, two
+  pages) and require it steady before code depends on it (a "KEYBOARD mode" bit in the UI state flickered).
+- Reply records: stock reads 42-word records at reply +0x1c..+0xa9c (zero in the emulator, but read): do not use them; the
+  tail +0xa9c..+0xabc is the free channel (firmware.md).
 
 ## UI
 - Panel keys: event code (event+12) → switch @`0x40072bf0`; key-held test `0x4011f7e4(code)` = bitmap `0x445a1e30` bit

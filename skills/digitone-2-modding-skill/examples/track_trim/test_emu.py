@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.join(HERE, '../../scripts'))
 import dn2paths as P
 import dn2frame as D, dn2synth as S
 
-mod7 = sys.argv[1] if len(sys.argv) > 1 else str(P.BUILD / 'DN2_1.11_TRACK_TRIM/section_7.bin')
+mod7 = sys.argv[1] if len(sys.argv) > 1 else str(P.BUILD / f'DN2_{P.stock_os() or "x"}_TRACK_TRIM/section_7.bin')
 sec7, snap = P.snap('stock')
 
 

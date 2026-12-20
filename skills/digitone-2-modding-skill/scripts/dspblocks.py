@@ -2,12 +2,13 @@
 
 Section 7 is an ADI boot stream: 16-byte block headers (code AD xx xx 01, target, count, argument; the 16 bytes XOR to 0
 via HDRCHK in byte 2) + payloads, ending in a FINAL block whose target is the entry point. The stock image loads L2 code
-only up to 0x2008823c; above it, up to 0x200B0000, is free and HW-proven (references/sharc.md "Memory"):
+only up to 0x2008823c; above it, up to 0x200BEE00, is free and HW-proven (references/firmware.md "Memory a mod may use"):
 
     L2_CODE 0x20090000 (VISA short-word 0xBC8000) .. 0x20098000      your code
     L2_DATA 0x20098000 .. 0x200A0000                                  your state (zero-filled at boot by a FILL block)
-    0x200A0000 .. 0x200B0000                                          more (HW-proven); NOT above 0x200B0000 (boot ROM,
-                                                                      DMA buffers: the unit no longer starts)
+    0x200A0000 .. 0x200BEE00                                          more (HW-proven, code and data); NOT beyond: a block
+                                                                      to ~0x200BFE00 and one at 0x200B0000..0x200FE938 each
+                                                                      stopped a unit from starting (boot ROM, DMA buffers)
 
     import dspblocks as B, sasm
     a = sasm.Asm(B.L2_CODE_SW); ...; code, texts = a.assemble()
@@ -31,7 +32,7 @@ import visa  # noqa: E402
 
 L2_CODE, L2_DATA, L2_END = 0x20090000, 0x20098000, 0x200A0000
 L2_CODE_SW = visa.Image.load_to_sw(L2_CODE)           # 0xBC8000
-OURS = [(0x20088400, 0x200B0000), (0x80A00000, 0x81000000)]   # where your blocks may live (L2 above stock, DDR code)
+OURS = [(0x20088400, 0x200BEE00), (0x80A00000, 0x81000000)]   # where your blocks may live (L2 above stock, DDR code)
 LINE = 32
 NOP16 = struct.pack('<H', 0x0001)
 
